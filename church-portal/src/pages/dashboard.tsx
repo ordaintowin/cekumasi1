@@ -67,7 +67,11 @@ export default function Dashboard() {
     query: { queryKey: getGetUpcomingBirthdaysQueryKey() },
   });
   const { data: recentActivity } = useGetRecentActivity({
-    query: { queryKey: getGetRecentActivityQueryKey() },
+    query: {
+      queryKey: getGetRecentActivityQueryKey(),
+      refetchInterval: 30_000,
+      refetchOnWindowFocus: true,
+    },
   });
   const { data: activeService } = useGetActiveService({
     query: { queryKey: getGetActiveServiceQueryKey() },

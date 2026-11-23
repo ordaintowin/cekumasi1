@@ -91,7 +91,14 @@ export function useGetUpcomingBirthdays(options?: { query?: { enabled?: boolean;
 export function getGetRecentActivityQueryKey() {
   return ["/api/dashboard/recent-activity"];
 }
-export function useGetRecentActivity(options?: { query?: { enabled?: boolean; queryKey?: any[] } }) {
+export function useGetRecentActivity(options?: {
+  query?: {
+    enabled?: boolean;
+    queryKey?: any[];
+    refetchInterval?: number;
+    refetchOnWindowFocus?: boolean;
+  };
+}) {
   return useQuery({
     queryKey: options?.query?.queryKey ?? getGetRecentActivityQueryKey(),
     queryFn: () => apiFetch("/dashboard/recent-activity"),

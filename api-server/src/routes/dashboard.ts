@@ -6,7 +6,7 @@ import {
   servicesTable, attendanceRecordsTable, givingsTable, activityLogTable, ministryYearsTable,
   familiesTable,
 } from "@workspace/db";
-import { eq, and, sql, gte, isNull, not } from "drizzle-orm";
+import { eq, and, sql, gte, isNull, not, desc } from "drizzle-orm";
 import { authenticateToken } from "../middlewares/auth";
 
 const router = Router();
@@ -135,7 +135,9 @@ router.get("/birthdays", async (req, res) => {
 });
 
 router.get("/recent-activity", async (req, res) => {
-  const activities = await db.select().from(activityLogTable).orderBy(activityLogTable.createdAt).limit(20);
+  const activities = await db.select().from(activityLogTable)
+    .orderBy(desc(activityLogTable.createdAt), desc(activityLogTable.id))
+    .limit(20);
   res.json(activities.map(a => ({
     id: a.id,
     type: a.type,
