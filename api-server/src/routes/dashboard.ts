@@ -26,7 +26,10 @@ router.get("/summary", async (req, res) => {
     db.select({ count: sql<number>`count(*)` }).from(cellsTable).where(eq(cellsTable.isArchived, false)),
     db.select({ count: sql<number>`count(*)` }).from(seniorCellsTable).where(eq(seniorCellsTable.isArchived, false)),
     db.select({ count: sql<number>`count(*)` }).from(pcfsTable).where(eq(pcfsTable.isArchived, false)),
-    db.select({ count: sql<number>`count(*)` }).from(firstTimersTable).where(eq(firstTimersTable.isArchived, false)),
+    db.select({ count: sql<number>`count(*)` }).from(firstTimersTable).where(and(
+      eq(firstTimersTable.isArchived, false),
+      eq(firstTimersTable.isReturning, false),
+    )),
     db.select({ count: sql<number>`count(*)` }).from(childrenTable).where(eq(childrenTable.isArchived, false)),
     db.select({ count: sql<number>`count(*)` }).from(teensTable).where(eq(teensTable.isArchived, false)),
     db.select({ count: sql<number>`count(*)` }).from(departmentsTable).where(eq(departmentsTable.isArchived, false)),
@@ -53,7 +56,11 @@ router.get("/summary", async (req, res) => {
   const [monthGivings, newMembersThisMonthRes, firstTimersThisMonthRes, totalFamiliesRes] = await Promise.all([
     db.select({ total: sql<number>`sum(amount::numeric)` }).from(givingsTable).where(and(eq(givingsTable.isArchived, false), gte(givingsTable.date, monthStart))),
     db.select({ count: sql<number>`count(*)` }).from(membersTable).where(and(eq(membersTable.isArchived, false), eq(membersTable.memberType, "member"), gte(membersTable.createdAt, monthStartDate))),
-    db.select({ count: sql<number>`count(*)` }).from(firstTimersTable).where(and(eq(firstTimersTable.isArchived, false), gte(firstTimersTable.createdAt, monthStartDate))),
+    db.select({ count: sql<number>`count(*)` }).from(firstTimersTable).where(and(
+      eq(firstTimersTable.isArchived, false),
+      eq(firstTimersTable.isReturning, false),
+      gte(firstTimersTable.createdAt, monthStartDate),
+    )),
     db.select({ count: sql<number>`count(*)` }).from(familiesTable),
   ]);
 

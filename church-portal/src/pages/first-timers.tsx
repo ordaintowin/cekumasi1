@@ -45,13 +45,26 @@ async function apicall(path: string, method: string, body?: any) {
 async function exportFirstTimersToExcel(search: string, toast: any) {
   try {
     const token = localStorage.getItem("token");
-    const params = new URLSearchParams({ page: "1", limit: "1000" });
-    if (search) params.set("search", search);
-    const res = await fetch(`/api/first-timers?${params}`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    const json = await res.json();
-    const rows = (json.data ?? []).map((ft: any) => ({
+    const pageSize = 100;
+    const fetchPage = async (page: number) => {
+      const params = new URLSearchParams({ page: String(page), limit: String(pageSize) });
+      if (search) params.set("search", search);
+      const res = await fetch(`/api/first-timers?${params}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) throw new Error("Could not load all first timers for export");
+      return res.json();
+    };
+
+    const firstPage = await fetchPage(1);
+    const firstTimers = [...(firstPage.data ?? [])];
+    const pageCount = Math.ceil(Number(firstPage.total ?? firstTimers.length) / pageSize);
+    for (let page = 2; page <= pageCount; page++) {
+      const result = await fetchPage(page);
+      firstTimers.push(...(result.data ?? []));
+    }
+
+    const rows = firstTimers.map((ft: any) => ({
       "First Name": ft.firstName,
       "Last Name": ft.lastName,
       Gender: ft.gender,

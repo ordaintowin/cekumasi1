@@ -807,7 +807,7 @@ router.get("/first-timers", async (req, res) => {
   if (serviceId) conditions.push(eq(firstTimersTable.serviceId, parseInt(serviceId)));
   if (search) conditions.push(or(ilike(firstTimersTable.firstName, `%${search}%`), ilike(firstTimersTable.lastName, `%${search}%`)));
 
-  const fts = await db.select().from(firstTimersTable).where(and(...conditions)).orderBy(firstTimersTable.createdAt).limit(limitNum).offset(offset);
+  const fts = await db.select().from(firstTimersTable).where(and(...conditions)).orderBy(firstTimersTable.createdAt, firstTimersTable.id).limit(limitNum).offset(offset);
   const total = await db.select({ count: sql<number>`count(*)` }).from(firstTimersTable).where(and(...conditions));
 
   const allCells = await db.select().from(cellsTable).where(eq(cellsTable.isArchived, false));
