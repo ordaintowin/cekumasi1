@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { downloadJsonAsExcel } from "@/utils/excel";
 import {
   useListFirstTimers, getListFirstTimersQueryKey,
+  getGetDashboardSummaryQueryKey, getGetFirstTimersStatusReportQueryKey,
   useDeleteFirstTimer,
   useConvertFirstTimerToMember,
   useListCells, getListCellsQueryKey,
@@ -90,6 +91,7 @@ export default function FirstTimers() {
   const { toast } = useToast();
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
+  const [deleteMode, setDeleteMode] = useState<"wrong_entry" | "other">("other");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [deleteId, setDeleteId] = useState<number | null>(null);
@@ -120,10 +122,13 @@ export default function FirstTimers() {
 
   const deleteFT = useDeleteFirstTimer({
     mutation: {
-      onSuccess: () => {
+      onSuccess: (result: any) => {
         queryClient.invalidateQueries({ queryKey: getListFirstTimersQueryKey() });
+        queryClient.invalidateQueries({ queryKey: getGetFirstTimersStatusReportQueryKey() });
+        queryClient.invalidateQueries({ queryKey: getGetDashboardSummaryQueryKey() });
         setDeleteId(null); setDeleteReason("");
-        toast({ title: "First timer removed" });
+        setDeleteMode("other");
+        toast({ title: result?.permanentlyDeleted ? "First timer deleted forever" : "First timer removed" });
       },
       onError: (e: any) => toast({ title: "Error", description: e?.message, variant: "destructive" }),
     },
@@ -355,7 +360,7 @@ export default function FirstTimers() {
                         <ArrowRight className="w-3 h-3 mr-1" /> Send To
                       </Button>
                       <Button size="sm" variant="ghost" className="text-red-500 hover:bg-red-50 h-7 px-2"
-                        onClick={() => setDeleteId(ft.id)}>
+                        onClick={() => { setDeleteId(ft.id); setDeleteMode("other"); setDeleteReason(""); }}>
                         <Trash2 className="w-3 h-3" />
                       </Button>
                     </div>
@@ -586,12 +591,32 @@ export default function FirstTimers() {
         <DialogContent>
           <DialogHeader><DialogTitle>Remove First Timer</DialogTitle></DialogHeader>
           <div className="space-y-3 pt-2">
-            <p className="text-sm text-gray-600">Provide a reason for removing this record.</p>
-            <Input placeholder="Reason..." value={deleteReason} onChange={e => setDeleteReason(e.target.value)} />
+            <Label>Reason for removal</Label>
+            <Select value={deleteMode} onValueChange={v => setDeleteMode(v as "wrong_entry" | "other")}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="wrong_entry">Wrong entry — delete permanently</SelectItem>
+                <SelectItem value="other">Other reason — keep report history</SelectItem>
+              </SelectContent>
+            </Select>
+            {deleteMode === "wrong_entry" ? (
+              <p className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+                This permanently deletes the record and removes it from reports. This cannot be undone.
+                Any linked giving history stays, but its first-timer link is cleared.
+              </p>
+            ) : (
+              <Input placeholder="Reason..." value={deleteReason} onChange={e => setDeleteReason(e.target.value)} />
+            )}
             <Button variant="destructive" className="w-full"
-              onClick={() => deleteId && deleteFT.mutate({ id: deleteId, data: { reason: deleteReason } })}
-              disabled={!deleteReason || deleteFT.isPending}>
-              {deleteFT.isPending ? "Removing..." : "Remove Record"}
+              onClick={() => deleteId && deleteFT.mutate({
+                id: deleteId,
+                data: {
+                  reason: deleteMode === "wrong_entry" ? "Wrong entry" : deleteReason,
+                  permanent: deleteMode === "wrong_entry",
+                },
+              })}
+              disabled={(deleteMode === "other" && !deleteReason.trim()) || deleteFT.isPending}>
+              {deleteFT.isPending ? "Removing..." : deleteMode === "wrong_entry" ? "Delete Forever" : "Remove Record"}
             </Button>
           </div>
         </DialogContent>

@@ -1,1 +1,2 @@
 - [SSE real-time push](sse-meeting-push.md) — meeting data uses SSE not polling; broadcast optimized to 1 DB row via meetingBus EventEmitter
+- [First-timer deletion policy](first-timer-deletion-policy.md) — wrong entries are permanently removed; other removals stay in report history

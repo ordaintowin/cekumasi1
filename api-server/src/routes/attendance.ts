@@ -1020,19 +1020,36 @@ router.delete("/first-timers/:id", async (req, res) => {
   const user = (req as any).user;
   if (!reason && !permanent) return res.status(400).json({ error: "Reason required" });
   if (permanent) {
-    // Registration error (mistaken check-in): soft-archive with flag, keep in DB, hidden from all reports
-    await db.update(firstTimersTable).set({
-      isArchived: true,
-      isRegistrationError: true,
-      archiveReason: reason || "Registration error",
-      archivedAt: new Date(),
-      archivedBy: user?.id ?? null,
-    }).where(eq(firstTimersTable.id, id));
+    const deleted = await db.transaction(async (tx) => {
+      const existing = await tx.select({ id: firstTimersTable.id })
+        .from(firstTimersTable)
+        .where(eq(firstTimersTable.id, id))
+        .limit(1);
+      if (!existing.length) return false;
+
+      // Keep financial records intact while removing their link to this deleted person.
+      await tx.update(givingsTable)
+        .set({ firstTimerId: null })
+        .where(eq(givingsTable.firstTimerId, id));
+      await tx.update(membersTable)
+        .set({ firstTimerId: null })
+        .where(eq(membersTable.firstTimerId, id));
+      await tx.delete(firstTimersTable).where(eq(firstTimersTable.id, id));
+      return true;
+    });
+    if (!deleted) return res.status(404).json({ error: "First timer not found" });
   } else {
     // Normal archive with reason: stays visible in reports as "Removed"
-    await db.update(firstTimersTable).set({ isArchived: true, isRegistrationError: false, archiveReason: reason, archivedAt: new Date(), archivedBy: user.id }).where(eq(firstTimersTable.id, id));
+    const archived = await db.update(firstTimersTable).set({
+      isArchived: true,
+      isRegistrationError: false,
+      archiveReason: reason,
+      archivedAt: new Date(),
+      archivedBy: user.id,
+    }).where(eq(firstTimersTable.id, id)).returning({ id: firstTimersTable.id });
+    if (!archived.length) return res.status(404).json({ error: "First timer not found" });
   }
-  res.json({ success: true });
+  res.json({ success: true, permanentlyDeleted: permanent });
 });
 
 router.put("/first-timers/:id", async (req, res) => {

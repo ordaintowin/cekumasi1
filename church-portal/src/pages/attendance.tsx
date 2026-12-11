@@ -6,6 +6,7 @@ import {
   useListServices, getListServicesQueryKey,
   useGetActiveService, getGetActiveServiceQueryKey,
   useGetServiceAttendance, getGetServiceAttendanceQueryKey,
+  getGetDashboardSummaryQueryKey, getGetFirstTimersStatusReportQueryKey,
 } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/context/AuthContext";
@@ -365,6 +366,7 @@ function SimpleAttendeeList({ attendanceData, filterCellName, filterCellNames, s
   deletingCtId?: number | null;
 }) {
   const queryClient = useQueryClient();
+  const { toast } = useToast();
   const [page, setPage] = useState(1);
   const PAGE_SIZE = 20;
   const list: any[] = useMemo(() => {
@@ -399,14 +401,26 @@ function SimpleAttendeeList({ attendanceData, filterCellName, filterCellNames, s
   async function handleDeleteFt(ftId: number) {
     setDeletingFtId(ftId);
     const token = typeof localStorage !== "undefined" ? localStorage.getItem("token") : null;
-    await fetch(`/api/first-timers/${ftId}?permanent=true`, {
-      method: "DELETE",
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ reason: "Removed from service registration" }),
-    });
-    setDeletingFtId(null);
-    setConfirmFtId(null);
-    if (serviceId) queryClient.invalidateQueries({ queryKey: [`/api/services/${serviceId}/attendance`] });
+    try {
+      const res = await fetch(`/api/first-timers/${ftId}?permanent=true`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: "Wrong entry" }),
+      });
+      if (!res.ok) {
+        const error = await res.json().catch(() => ({}));
+        throw new Error(error.error ?? "Could not delete first timer");
+      }
+      setConfirmFtId(null);
+      if (serviceId) queryClient.invalidateQueries({ queryKey: [`/api/services/${serviceId}/attendance`] });
+      queryClient.invalidateQueries({ queryKey: getGetFirstTimersStatusReportQueryKey() });
+      queryClient.invalidateQueries({ queryKey: getGetDashboardSummaryQueryKey() });
+      toast({ title: "First timer deleted permanently" });
+    } catch (error: any) {
+      toast({ title: "Could not delete first timer", description: error.message, variant: "destructive" });
+    } finally {
+      setDeletingFtId(null);
+    }
   }
 
   const showDeleteCol = canUnregister || canDeleteCT || canDeleteFT;

@@ -405,8 +405,8 @@ export function useCreateFirstTimer(options?: { mutation?: { onSuccess?: (data: 
 
 export function useDeleteFirstTimer(options?: { mutation?: { onSuccess?: (data: any) => void; onError?: (err: any) => void } }) {
   return useMutation({
-    mutationFn: ({ id, data }: { id: number; data: { reason: string } }) =>
-      apiFetch(`/first-timers/${id}`, { method: "DELETE", body: JSON.stringify(data) }),
+    mutationFn: ({ id, data }: { id: number; data: { reason: string; permanent?: boolean } }) =>
+      apiFetch(`/first-timers/${id}${data.permanent ? "?permanent=true" : ""}`, { method: "DELETE", body: JSON.stringify(data) }),
     ...options?.mutation,
   });
 }
