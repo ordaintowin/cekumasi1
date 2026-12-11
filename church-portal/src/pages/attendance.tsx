@@ -1292,15 +1292,26 @@ function RegisterPage({
 
   // Unified search (members + children + teens)
   useEffect(() => {
-    if (searchQuery.length < 2) { setUnifiedResults([]); return; }
+    const query = searchQuery.trim().replace(/\s+/g, " ");
+    if (query.length < 2) {
+      setUnifiedResults([]);
+      setUnifiedSearching(false);
+      return;
+    }
+    let current = true;
+    setUnifiedResults([]);
+    setUnifiedSearching(true);
     const t = setTimeout(async () => {
-      setUnifiedSearching(true);
       try {
-        const d = await apiFetch(`/api/members/unified-search?q=${encodeURIComponent(searchQuery)}`);
-        setUnifiedResults(d.data ?? []);
-      } catch { setUnifiedResults([]); } finally { setUnifiedSearching(false); }
+        const d = await apiFetch(`/api/members/unified-search?q=${encodeURIComponent(query)}`);
+        if (current) setUnifiedResults(d.data ?? []);
+      } catch {
+        if (current) setUnifiedResults([]);
+      } finally {
+        if (current) setUnifiedSearching(false);
+      }
     }, 300);
-    return () => clearTimeout(t);
+    return () => { current = false; clearTimeout(t); };
   }, [searchQuery]);
 
   // Unified inviter search (members + children + teens + first-timers)
@@ -1661,7 +1672,7 @@ function RegisterPage({
                 </div>
                 {unifiedSearching && <p className="text-center text-xs text-gray-400 animate-pulse">Searching...</p>}
                 {unifiedResults.length > 0 && (
-                  <div className="border rounded-xl overflow-hidden bg-white shadow-sm">
+                  <div className="max-h-[65vh] overflow-y-auto border rounded-xl bg-white shadow-sm">
                     {unifiedResults.map((r: any) => {
                       const isMember  = r.type === "member";
                       const isChild   = r.type === "child";

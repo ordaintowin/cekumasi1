@@ -7,7 +7,7 @@ import {
   familiesTable, familyChildrenTable, ministryYearsTable, servicesTable, givingTypesTable,
   teensTable, childrenTable, firstTimersTable,
 } from "@workspace/db";
-import { eq, and, ilike, or, sql, ne, gte, lte, inArray } from "drizzle-orm";
+import { eq, and, ilike, or, sql, ne, gte, lte, inArray, desc } from "drizzle-orm";
 import { authenticateToken, requireRole } from "../middlewares/auth";
 import crypto from "crypto";
 import { sendMemberEmailVerification } from "../lib/email-verification";
@@ -17,6 +17,35 @@ router.use(authenticateToken);
 
 function fmt(m: { title?: string | null; firstName: string; lastName: string }): string {
   return m.title ? `${m.title} ${m.firstName} ${m.lastName}` : `${m.firstName} ${m.lastName}`;
+}
+
+function nameMatches(firstName: any, lastName: any, search: string, title?: any) {
+  const pattern = `%${search}%`;
+  const conditions = [
+    ilike(firstName, pattern),
+    ilike(lastName, pattern),
+    ilike(sql`concat_ws(' ', ${firstName}, ${lastName})`, pattern),
+    ilike(sql`concat_ws(' ', ${lastName}, ${firstName})`, pattern),
+  ];
+  if (title) {
+    conditions.push(ilike(title, pattern));
+    conditions.push(ilike(sql`concat_ws(' ', ${title}, ${firstName}, ${lastName})`, pattern));
+  }
+  return or(...conditions);
+}
+
+function nameRelevance(firstName: any, lastName: any, search: string, title?: any) {
+  const nameOnly = sql`concat_ws(' ', ${firstName}, ${lastName})`;
+  const fullName = title
+    ? sql`concat_ws(' ', ${title}, ${firstName}, ${lastName})`
+    : nameOnly;
+  const reverseName = sql`concat_ws(' ', ${lastName}, ${firstName})`;
+  const prefix = `${search}%`;
+  return sql`CASE
+    WHEN lower(${nameOnly}) = lower(${search}) OR lower(${fullName}) = lower(${search}) OR lower(${reverseName}) = lower(${search}) THEN 3
+    WHEN lower(${nameOnly}) LIKE lower(${prefix}) OR lower(${fullName}) LIKE lower(${prefix}) OR lower(${reverseName}) LIKE lower(${prefix}) THEN 2
+    ELSE 1
+  END`;
 }
 
 async function generateMembershipId(firstName: string, lastName: string, _type: "member" | "visitor" = "member"): Promise<string> {
@@ -215,7 +244,8 @@ async function getMemberWithRoles(id: number) {
 router.get("/unified-search", async (req, res) => {
   const { q } = req.query as any;
   if (!q || String(q).trim().length < 2) return res.json({ data: [] });
-  const search = String(q).trim();
+  const search = String(q).trim().replace(/\s+/g, " ");
+  const pattern = `%${search}%`;
 
   const [members, children, teens, firstTimers] = await Promise.all([
     db.select({
@@ -230,12 +260,12 @@ router.get("/unified-search", async (req, res) => {
       .where(and(
         eq(membersTable.isArchived, false),
         or(
-          ilike(membersTable.firstName, `%${search}%`),
-          ilike(membersTable.lastName, `%${search}%`),
-          ilike(membersTable.membershipId, `%${search}%`)
+          nameMatches(membersTable.firstName, membersTable.lastName, search, membersTable.title),
+          ilike(membersTable.membershipId, pattern)
         )
       ))
-      .orderBy(membersTable.firstName).limit(6),
+      .orderBy(desc(nameRelevance(membersTable.firstName, membersTable.lastName, search, membersTable.title)), membersTable.firstName, membersTable.lastName)
+      .limit(20),
 
     db.select({
       id: childrenTable.id,
@@ -246,12 +276,10 @@ router.get("/unified-search", async (req, res) => {
     }).from(childrenTable)
       .where(and(
         eq(childrenTable.isArchived, false),
-        or(
-          ilike(childrenTable.firstName, `%${search}%`),
-          ilike(childrenTable.lastName, `%${search}%`)
-        )
+        nameMatches(childrenTable.firstName, childrenTable.lastName, search)
       ))
-      .orderBy(childrenTable.firstName).limit(4),
+      .orderBy(desc(nameRelevance(childrenTable.firstName, childrenTable.lastName, search)), childrenTable.firstName, childrenTable.lastName)
+      .limit(8),
 
     db.select({
       id: teensTable.id,
@@ -261,12 +289,10 @@ router.get("/unified-search", async (req, res) => {
     }).from(teensTable)
       .where(and(
         eq(teensTable.isArchived, false),
-        or(
-          ilike(teensTable.firstName, `%${search}%`),
-          ilike(teensTable.lastName, `%${search}%`)
-        )
+        nameMatches(teensTable.firstName, teensTable.lastName, search)
       ))
-      .orderBy(teensTable.firstName).limit(4),
+      .orderBy(desc(nameRelevance(teensTable.firstName, teensTable.lastName, search)), teensTable.firstName, teensTable.lastName)
+      .limit(8),
 
     db.select({
       id: firstTimersTable.id,
@@ -279,12 +305,10 @@ router.get("/unified-search", async (req, res) => {
       .where(and(
         eq(firstTimersTable.isArchived, false),
         eq(firstTimersTable.isReturning, false),
-        or(
-          ilike(firstTimersTable.firstName, `%${search}%`),
-          ilike(firstTimersTable.lastName, `%${search}%`)
-        )
+        nameMatches(firstTimersTable.firstName, firstTimersTable.lastName, search)
       ))
-      .orderBy(firstTimersTable.firstName).limit(4),
+      .orderBy(desc(nameRelevance(firstTimersTable.firstName, firstTimersTable.lastName, search)), firstTimersTable.firstName, firstTimersTable.lastName)
+      .limit(8),
   ]);
 
   const cellIds = members.map(m => m.cellId).filter(Boolean) as number[];
@@ -350,6 +374,7 @@ router.get("/unified-search", async (req, res) => {
 
 router.get("/", async (req, res) => {
   const { search, type, cellId, seniorCellId, pcfId, page = "1", limit = "25" } = req.query as any;
+  const searchText = typeof search === "string" ? search.trim().replace(/\s+/g, " ") : "";
   const pageNum = parseInt(page);
   const limitNum = Math.min(parseInt(limit) || 25, 10000);
   const offset = (pageNum - 1) * limitNum;
@@ -377,17 +402,20 @@ router.get("/", async (req, res) => {
       conditions.push(sql`false`);
     }
   }
-  if (search) {
+  if (searchText) {
     conditions.push(or(
-      ilike(membersTable.firstName, `%${search}%`),
-      ilike(membersTable.lastName, `%${search}%`),
-      ilike(membersTable.phone1, `%${search}%`),
-      ilike(membersTable.membershipId, `%${search}%`)
+      nameMatches(membersTable.firstName, membersTable.lastName, searchText, membersTable.title),
+      ilike(membersTable.phone1, `%${searchText}%`),
+      ilike(membersTable.membershipId, `%${searchText}%`)
     ));
   }
 
-  const members = await db.select().from(membersTable)
-    .where(and(...conditions)).limit(limitNum).offset(offset).orderBy(membersTable.firstName);
+  const memberQuery = db.select().from(membersTable).where(and(...conditions));
+  const members = searchText
+    ? await memberQuery
+      .orderBy(desc(nameRelevance(membersTable.firstName, membersTable.lastName, searchText, membersTable.title)), membersTable.firstName, membersTable.lastName)
+      .limit(limitNum).offset(offset)
+    : await memberQuery.orderBy(membersTable.firstName, membersTable.lastName).limit(limitNum).offset(offset);
   const total = await db.select({ count: sql<number>`count(*)` })
     .from(membersTable).where(and(...conditions));
 
