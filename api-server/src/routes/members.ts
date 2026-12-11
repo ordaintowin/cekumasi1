@@ -19,6 +19,16 @@ function fmt(m: { title?: string | null; firstName: string; lastName: string }):
   return m.title ? `${m.title} ${m.firstName} ${m.lastName}` : `${m.firstName} ${m.lastName}`;
 }
 
+function nameTokenMatches(firstName: any, lastName: any, search: string, title?: any) {
+  const tokens = search.split(/\s+/).filter(Boolean);
+  return and(...tokens.map((token) => {
+    const pattern = `%${token}%`;
+    const fields = [ilike(firstName, pattern), ilike(lastName, pattern)];
+    if (title) fields.push(ilike(title, pattern));
+    return or(...fields);
+  }));
+}
+
 function nameMatches(firstName: any, lastName: any, search: string, title?: any) {
   const pattern = `%${search}%`;
   const conditions = [
@@ -26,6 +36,7 @@ function nameMatches(firstName: any, lastName: any, search: string, title?: any)
     ilike(lastName, pattern),
     ilike(sql`concat_ws(' ', ${firstName}, ${lastName})`, pattern),
     ilike(sql`concat_ws(' ', ${lastName}, ${firstName})`, pattern),
+    nameTokenMatches(firstName, lastName, search, title),
   ];
   if (title) {
     conditions.push(ilike(title, pattern));
@@ -42,7 +53,8 @@ function nameRelevance(firstName: any, lastName: any, search: string, title?: an
   const reverseName = sql`concat_ws(' ', ${lastName}, ${firstName})`;
   const prefix = `${search}%`;
   return sql`CASE
-    WHEN lower(${nameOnly}) = lower(${search}) OR lower(${fullName}) = lower(${search}) OR lower(${reverseName}) = lower(${search}) THEN 3
+    WHEN lower(${nameOnly}) = lower(${search}) OR lower(${fullName}) = lower(${search}) OR lower(${reverseName}) = lower(${search}) THEN 4
+    WHEN ${nameTokenMatches(firstName, lastName, search, title)} THEN 3
     WHEN lower(${nameOnly}) LIKE lower(${prefix}) OR lower(${fullName}) LIKE lower(${prefix}) OR lower(${reverseName}) LIKE lower(${prefix}) THEN 2
     ELSE 1
   END`;
