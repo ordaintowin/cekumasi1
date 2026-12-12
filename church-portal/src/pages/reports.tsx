@@ -1173,6 +1173,7 @@ function FirstTimersReport() {
   const total       = data?.total      ?? 0;
   const established = data?.established ?? 0;
   const stillActive = data?.stillActive ?? 0;
+  const removed     = data?.removed     ?? 0;
   const totalPages  = Math.ceil(total / 20);
   const convRate    = total > 0 ? Math.round((established / total) * 100) : 0;
 
@@ -1234,7 +1235,7 @@ function FirstTimersReport() {
           </Card>
           <Card className="border-gray-100">
             <CardContent className="pt-3 pb-2 text-center">
-              <p className="text-xl font-bold text-gray-700">{total - established - stillActive}</p>
+              <p className="text-xl font-bold text-gray-700">{removed}</p>
               <p className="text-[10px] text-gray-500">Lost / Removed</p>
             </CardContent>
           </Card>
