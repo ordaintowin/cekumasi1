@@ -1682,8 +1682,17 @@ router.get("/reports/first-timers-status", async (req, res) => {
   const limitNum = Math.min(parseInt(limit), 50);
   const offset = (pageNum - 1) * limitNum;
 
-  // Show ALL first timers (including converted) — only exclude returning visits and registration errors
-  const conditions: any[] = [eq(firstTimersTable.isReturning, false), eq(firstTimersTable.isRegistrationError, false)];
+  // Exclude returning visits, registration errors, and archived records deleted as wrong entries
+  const notWrongEntryArchive = or(
+    eq(firstTimersTable.isArchived, false),
+    isNull(firstTimersTable.archiveReason),
+    sql`lower(trim(${firstTimersTable.archiveReason})) !~ 'wrong\\s+entr(y|ies)'`,
+  );
+  const conditions: any[] = [
+    eq(firstTimersTable.isReturning, false),
+    eq(firstTimersTable.isRegistrationError, false),
+    notWrongEntryArchive,
+  ];
   if (search) {
     conditions.push(or(
       ilike(firstTimersTable.firstName, `%${search}%`),
@@ -1864,7 +1873,11 @@ router.get("/reports/first-timers-status", async (req, res) => {
   }));
 
   // Compute summary stats from the same live relationships used by each row.
-  const statsConditions = [eq(firstTimersTable.isReturning, false), eq(firstTimersTable.isRegistrationError, false)];
+  const statsConditions = [
+    eq(firstTimersTable.isReturning, false),
+    eq(firstTimersTable.isRegistrationError, false),
+    notWrongEntryArchive,
+  ];
   if (startDate || endDate) {
     const serviceConditions2: any[] = [];
     if (startDate) serviceConditions2.push(gte(servicesTable.date, startDate));
