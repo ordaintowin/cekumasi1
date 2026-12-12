@@ -1844,7 +1844,7 @@ router.get("/reports/first-timers-status", async (req, res) => {
           // A visitor is still part of the first-timer follow-up pipeline.
           // Keep the original record visible until they become established.
           status = "Active First-Timer";
-          movedToDetail = visitCount > 2 ? "Visitor · Still Coming" : "Visitor";
+          movedToDetail = visitCount > 1 ? "Visitor · Still Coming" : "Visitor";
         }
       } else {
         status = "Removed";
@@ -1861,7 +1861,7 @@ router.get("/reports/first-timers-status", async (req, res) => {
           movedToDetail = cellName ? `Member → ${cellName}` : "Member";
         } else {
           status = "Active First-Timer";
-          movedToDetail = visitCount > 2 ? "Visitor · Still Coming" : "Visitor";
+          movedToDetail = visitCount > 1 ? "Visitor · Still Coming" : "Visitor";
         }
       } else {
         const matchingTeen = allTeens.find(t => t.phone1 === ft.contact);
@@ -1943,9 +1943,9 @@ router.get("/reports/first-timers-status", async (req, res) => {
       cc++;
     } else if (reason.includes("visitor")) {
       vc++;
-      if (visitCount > 2) sc++;
+      if (visitCount > 1) sc++;
     } else if (!ft.isArchived) {
-      if (visitCount > 2) sc++;
+      if (visitCount > 1) sc++;
     } else {
       removedCount++;
     }
