@@ -490,9 +490,69 @@ function FellowshipAttendanceReport({
   if (chartFilter === "children")      trendParams.group        = "children";
 
   const { data: trendData, isLoading: trendLoading } = useGetAttendanceTrend(trendParams, {
-    query: { queryKey: getGetAttendanceTrendQueryKey(trendParams) },
+    query: {
+      queryKey: getGetAttendanceTrendQueryKey(trendParams),
+      enabled: chartView === "year",
+    },
   });
-  const dataPoints = (trendData?.dataPoints ?? []) as any[];
+  const monthDataPoints = useMemo(() => {
+    if (chartView !== "month") return [];
+
+    const topRows = [...pcfs, ...standaloneSCs, ...standaloneCells];
+    const allCells = [
+      ...standaloneCells,
+      ...standaloneSCs.flatMap((sc: any) => sc.cells ?? []),
+      ...pcfs.flatMap((pcf: any) => (pcf.seniorCells ?? []).flatMap((sc: any) => sc.cells ?? [])),
+    ];
+    const allSeniorCells = [
+      ...standaloneSCs,
+      ...pcfs.flatMap((pcf: any) => pcf.seniorCells ?? []),
+    ];
+
+    return services.map((service: any) => {
+      let total = 0;
+
+      if (chartFilter === "all") {
+        total = topRows.reduce((sum: number, row: any) =>
+          sum + svcMbrs(row.serviceAttendance, service.id) + svcFt(row.ftServiceAttendance, service.id), 0);
+        total += (service.noFellowshipMemberCount ?? 0)
+          + (service.returningFtNoFellowshipCount ?? 0)
+          + (service.visitorCount ?? 0)
+          + (service.ftNotInFellowshipCount ?? 0)
+          + (service.teensCount ?? 0)
+          + (service.teensFtCount ?? 0)
+          + (service.childrenCount ?? 0)
+          + (service.childrenFtCount ?? 0);
+      } else if (chartFilter === "teens") {
+        total = (service.teensCount ?? 0) + (service.teensFtCount ?? 0);
+      } else if (chartFilter === "children") {
+        total = (service.childrenCount ?? 0) + (service.childrenFtCount ?? 0);
+      } else if (chartFilter.startsWith("pcf-")) {
+        const pcf = pcfs.find((row: any) => row.id === Number(chartFilter.slice(4)));
+        if (pcf) total = rowTotals(pcf.serviceAttendance, pcf.ftServiceAttendance).total;
+      } else if (chartFilter.startsWith("sc-")) {
+        const sc = allSeniorCells.find((row: any) => row.id === Number(chartFilter.slice(3)));
+        if (sc) total = rowTotals(sc.serviceAttendance, sc.ftServiceAttendance).total;
+      } else if (chartFilter.startsWith("cell-")) {
+        const cell = allCells.find((row: any) => row.id === Number(chartFilter.slice(5)));
+        if (cell) total = svcMbrs(cell.serviceAttendance, service.id);
+      }
+
+      return {
+        label: service.date
+          ? new Date(service.date + "T00:00:00").toLocaleDateString("en-GH", {
+              weekday: "short", day: "numeric", month: "short",
+            })
+          : service.name,
+        serviceName: service.name,
+        date: service.date,
+        total,
+      };
+    });
+  }, [chartView, chartFilter, services, pcfs, standaloneSCs, standaloneCells]);
+  const dataPoints = chartView === "month"
+    ? monthDataPoints
+    : (trendData?.dataPoints ?? []) as any[];
 
   // Helper: display value — "—" for 0
   function D(n: number, cls: string) {
