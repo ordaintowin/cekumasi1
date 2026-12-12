@@ -529,10 +529,14 @@ function FellowshipAttendanceReport({
         total = (service.childrenCount ?? 0) + (service.childrenFtCount ?? 0);
       } else if (chartFilter.startsWith("pcf-")) {
         const pcf = pcfs.find((row: any) => row.id === Number(chartFilter.slice(4)));
-        if (pcf) total = rowTotals(pcf.serviceAttendance, pcf.ftServiceAttendance).total;
+        if (pcf) {
+          total = svcMbrs(pcf.serviceAttendance, service.id) + svcFt(pcf.ftServiceAttendance, service.id);
+        }
       } else if (chartFilter.startsWith("sc-")) {
         const sc = allSeniorCells.find((row: any) => row.id === Number(chartFilter.slice(3)));
-        if (sc) total = rowTotals(sc.serviceAttendance, sc.ftServiceAttendance).total;
+        if (sc) {
+          total = svcMbrs(sc.serviceAttendance, service.id) + svcFt(sc.ftServiceAttendance, service.id);
+        }
       } else if (chartFilter.startsWith("cell-")) {
         const cell = allCells.find((row: any) => row.id === Number(chartFilter.slice(5)));
         if (cell) total = svcMbrs(cell.serviceAttendance, service.id);
