@@ -2245,15 +2245,14 @@ router.get("/reports/ct-attendance", async (req, res) => {
 
   // Build date range for the month (text comparison works because dates are YYYY-MM-DD)
   const startDate = `${y}-${String(m).padStart(2, "0")}-01`;
-  const nextM = m === 12 ? 1 : m + 1;
-  const nextY = m === 12 ? y + 1 : y;
-  const endDate = `${nextY}-${String(nextM).padStart(2, "0")}-01`;
+  const endDate = `${y}-${String(m).padStart(2, "0")}-31`;
 
-  // Get all services in this month
+  // Get all services in this month in chronological order
   const services = await db
     .select({ id: servicesTable.id, name: servicesTable.name, date: servicesTable.date })
     .from(servicesTable)
-    .where(and(gte(servicesTable.date, startDate), lte(servicesTable.date, endDate)));
+    .where(and(gte(servicesTable.date, startDate), lte(servicesTable.date, endDate)))
+    .orderBy(servicesTable.date);
 
   if (services.length === 0) return res.json({ services: [], members: [] });
 
@@ -2262,19 +2261,40 @@ router.get("/reports/ct-attendance", async (req, res) => {
   // Use Drizzle ORM joins (postgres-js driver returns rows directly, not result.rows)
   type AttendRow = { serviceId: number; entityId: number; name: string; gender: string | null };
 
+  // Seed entityMap with all active children/teens so absent members still appear in the grid
+  const entityMap = new Map<number, { name: string; gender: string | null; attendance: Record<number, boolean>; attended: number; total: number }>();
+
   let attendRows: AttendRow[] = [];
   if (group === "children") {
-    const rows = await db
-      .select({
+    const [allChildren, rows] = await Promise.all([
+      db.select({
+        id: childrenTable.id,
+        firstName: childrenTable.firstName,
+        lastName: childrenTable.lastName,
+        gender: childrenTable.gender,
+      })
+        .from(childrenTable)
+        .where(eq(childrenTable.isArchived, false)),
+      db.select({
         serviceId: serviceChildrenAttendanceTable.serviceId,
         entityId: serviceChildrenAttendanceTable.childId,
         firstName: childrenTable.firstName,
         lastName: childrenTable.lastName,
         gender: childrenTable.gender,
       })
-      .from(serviceChildrenAttendanceTable)
-      .innerJoin(childrenTable, eq(serviceChildrenAttendanceTable.childId, childrenTable.id))
-      .where(inArray(serviceChildrenAttendanceTable.serviceId, serviceIds));
+        .from(serviceChildrenAttendanceTable)
+        .innerJoin(childrenTable, eq(serviceChildrenAttendanceTable.childId, childrenTable.id))
+        .where(inArray(serviceChildrenAttendanceTable.serviceId, serviceIds)),
+    ]);
+    for (const c of allChildren) {
+      entityMap.set(c.id, {
+        name: `${c.firstName} ${c.lastName}`,
+        gender: c.gender ?? null,
+        attendance: {},
+        attended: 0,
+        total: services.length,
+      });
+    }
     attendRows = rows.map(r => ({
       serviceId: r.serviceId,
       entityId: r.entityId,
@@ -2282,17 +2302,35 @@ router.get("/reports/ct-attendance", async (req, res) => {
       gender: r.gender ?? null,
     }));
   } else {
-    const rows = await db
-      .select({
+    const [allTeens, rows] = await Promise.all([
+      db.select({
+        id: teensTable.id,
+        firstName: teensTable.firstName,
+        lastName: teensTable.lastName,
+        gender: teensTable.gender,
+      })
+        .from(teensTable)
+        .where(eq(teensTable.isArchived, false)),
+      db.select({
         serviceId: serviceTeensAttendanceTable.serviceId,
         entityId: serviceTeensAttendanceTable.teenId,
         firstName: teensTable.firstName,
         lastName: teensTable.lastName,
         gender: teensTable.gender,
       })
-      .from(serviceTeensAttendanceTable)
-      .innerJoin(teensTable, eq(serviceTeensAttendanceTable.teenId, teensTable.id))
-      .where(inArray(serviceTeensAttendanceTable.serviceId, serviceIds));
+        .from(serviceTeensAttendanceTable)
+        .innerJoin(teensTable, eq(serviceTeensAttendanceTable.teenId, teensTable.id))
+        .where(inArray(serviceTeensAttendanceTable.serviceId, serviceIds)),
+    ]);
+    for (const t of allTeens) {
+      entityMap.set(t.id, {
+        name: `${t.firstName} ${t.lastName}`,
+        gender: t.gender ?? null,
+        attendance: {},
+        attended: 0,
+        total: services.length,
+      });
+    }
     attendRows = rows.map(r => ({
       serviceId: r.serviceId,
       entityId: r.entityId,
@@ -2301,15 +2339,15 @@ router.get("/reports/ct-attendance", async (req, res) => {
     }));
   }
 
-  // Build a map keyed by entity ID so the same person across services is grouped correctly
-  const entityMap = new Map<number, { name: string; gender: string | null; attendance: Record<number, boolean>; attended: number; total: number }>();
   for (const row of attendRows) {
     if (!entityMap.has(row.entityId)) {
       entityMap.set(row.entityId, { name: row.name, gender: row.gender, attendance: {}, attended: 0, total: services.length });
     }
     const entry = entityMap.get(row.entityId)!;
-    entry.attendance[row.serviceId] = true;
-    entry.attended++;
+    if (!entry.attendance[row.serviceId]) {
+      entry.attendance[row.serviceId] = true;
+      entry.attended++;
+    }
   }
 
   const members = Array.from(entityMap.values()).sort((a, b) => a.name.localeCompare(b.name));

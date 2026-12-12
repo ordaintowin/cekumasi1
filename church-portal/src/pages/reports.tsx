@@ -39,7 +39,7 @@ function fmt(n: string | number | null | undefined, decimals = 2) {
 
 // ─── CHILDREN / TEENS ATTENDANCE TABLE ───────────────────────────────────────
 
-function ChildrenTeensAttendanceTable({ month, group }: { month: string; group: string }) {
+function ChildrenTeensAttendanceTable({ month, group, search = "" }: { month: string; group: string; search?: string }) {
   const token = typeof localStorage !== "undefined" ? localStorage.getItem("token") : null;
   const [data, setData] = React.useState<any>(null);
   const [loading, setLoading] = React.useState(false);
@@ -55,7 +55,11 @@ function ChildrenTeensAttendanceTable({ month, group }: { month: string; group: 
   }, [month, group, token]);
 
   const services = data?.services ?? [];
-  const members = data?.members ?? [];
+  const allMembers = data?.members ?? [];
+  const query = search.trim().toLowerCase();
+  const members = query
+    ? allMembers.filter((m: any) => (m.name ?? "").toLowerCase().includes(query))
+    : allMembers;
 
   if (loading) {
     return (
@@ -312,7 +316,7 @@ function MemberAttendanceReport({
       </div>
 
       {isChildrenOrTeens && (
-        <ChildrenTeensAttendanceTable month={month} group={fellowship} />
+        <ChildrenTeensAttendanceTable month={month} group={fellowship} search={search} />
       )}
 
       {!isChildrenOrTeens && services.length === 0 && !isLoading && (
