@@ -1189,7 +1189,10 @@ function FirstTimersReport() {
         </div>
       );
     }
-    return <Badge className="text-[10px] border-0 bg-blue-100 text-blue-700 font-semibold">Still Coming</Badge>;
+    if ((ft.visitCount ?? 0) > 2) {
+      return <Badge className="text-[10px] border-0 bg-blue-100 text-blue-700 font-semibold">Still Coming</Badge>;
+    }
+    return <Badge className="text-[10px] border-0 bg-gray-100 text-gray-600 font-medium">First Timer</Badge>;
   }
 
   return (

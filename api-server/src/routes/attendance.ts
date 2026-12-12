@@ -1737,6 +1737,40 @@ router.get("/reports/first-timers-status", async (req, res) => {
   const allServicesForStatus = await db.select({ id: servicesTable.id, name: servicesTable.name, date: servicesTable.date }).from(servicesTable);
   const svcMapForStatus = new Map(allServicesForStatus.map(s => [s.id, s]));
 
+  // Pre-load returning visits once so both table rows and summary stats share exact visit counts
+  const allReturningVisits = await db.select({
+    id: firstTimersTable.id,
+    serviceId: firstTimersTable.serviceId,
+    contact: firstTimersTable.contact,
+    firstName: firstTimersTable.firstName,
+    lastName: firstTimersTable.lastName,
+  })
+    .from(firstTimersTable)
+    .where(and(
+      eq(firstTimersTable.isReturning, true),
+      eq(firstTimersTable.isRegistrationError, false),
+    ))
+    .orderBy(firstTimersTable.createdAt);
+
+  const returningByContact = new Map<string, typeof allReturningVisits>();
+  const returningByName = new Map<string, typeof allReturningVisits>();
+  for (const rv of allReturningVisits) {
+    if (rv.contact) {
+      const list = returningByContact.get(rv.contact) ?? [];
+      list.push(rv);
+      returningByContact.set(rv.contact, list);
+    }
+    const nameKey = `${rv.firstName.toLowerCase()}::${rv.lastName.toLowerCase()}`;
+    const nameList = returningByName.get(nameKey) ?? [];
+    nameList.push(rv);
+    returningByName.set(nameKey, nameList);
+  }
+
+  const getReturningVisits = (ft: { contact?: string | null; firstName: string; lastName: string }) => {
+    if (ft.contact) return returningByContact.get(ft.contact) ?? [];
+    return returningByName.get(`${ft.firstName.toLowerCase()}::${ft.lastName.toLowerCase()}`) ?? [];
+  };
+
   const findMemberForFirstTimer = (ft: any) => {
     const linked = allMembers.find(mm => mm.firstTimerId === ft.id);
     if (linked) return linked;
@@ -1757,15 +1791,7 @@ router.get("/reports/first-timers-status", async (req, res) => {
 
   const enriched = await Promise.all(fts.map(async (ft) => {
     // Count all visits (original + returning) — include serviceId for timeline
-    const returningVisits = await db.select({ id: firstTimersTable.id, serviceId: firstTimersTable.serviceId })
-      .from(firstTimersTable)
-      .where(and(
-        eq(firstTimersTable.isReturning, true),
-        ft.contact
-          ? eq(firstTimersTable.contact, ft.contact)
-          : and(ilike(firstTimersTable.firstName, ft.firstName), ilike(firstTimersTable.lastName, ft.lastName)),
-      ))
-      .orderBy(firstTimersTable.createdAt);
+    const returningVisits = getReturningVisits(ft);
     const visitCount = 1 + returningVisits.length;
 
     // Determine status
@@ -1818,7 +1844,7 @@ router.get("/reports/first-timers-status", async (req, res) => {
           // A visitor is still part of the first-timer follow-up pipeline.
           // Keep the original record visible until they become established.
           status = "Active First-Timer";
-          movedToDetail = "Visitor · Still Coming";
+          movedToDetail = visitCount > 2 ? "Visitor · Still Coming" : "Visitor";
         }
       } else {
         status = "Removed";
@@ -1835,7 +1861,7 @@ router.get("/reports/first-timers-status", async (req, res) => {
           movedToDetail = cellName ? `Member → ${cellName}` : "Member";
         } else {
           status = "Active First-Timer";
-          movedToDetail = "Visitor · Still Coming";
+          movedToDetail = visitCount > 2 ? "Visitor · Still Coming" : "Visitor";
         }
       } else {
         const matchingTeen = allTeens.find(t => t.phone1 === ft.contact);
@@ -1903,6 +1929,7 @@ router.get("/reports/first-timers-status", async (req, res) => {
   for (const ft of allFtsForStats) {
     const reason = (ft.archiveReason ?? "").toLowerCase();
     const linkedMember = findMemberForFirstTimer(ft);
+    const visitCount = 1 + getReturningVisits(ft).length;
     const isEstablishedMember =
       reason.includes("member") ||
       (reason.includes("visitor") && linkedMember?.memberType === "member") ||
@@ -1916,9 +1943,9 @@ router.get("/reports/first-timers-status", async (req, res) => {
       cc++;
     } else if (reason.includes("visitor")) {
       vc++;
-      sc++;
+      if (visitCount > 2) sc++;
     } else if (!ft.isArchived) {
-      sc++;
+      if (visitCount > 2) sc++;
     } else {
       removedCount++;
     }
