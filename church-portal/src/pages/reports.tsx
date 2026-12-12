@@ -40,9 +40,15 @@ function fmt(n: string | number | null | undefined, decimals = 2) {
 // ─── CHILDREN / TEENS ATTENDANCE TABLE ───────────────────────────────────────
 
 function ChildrenTeensAttendanceTable({ month, group, search = "" }: { month: string; group: string; search?: string }) {
+  const PAGE_SIZE = 25;
   const token = typeof localStorage !== "undefined" ? localStorage.getItem("token") : null;
   const [data, setData] = React.useState<any>(null);
   const [loading, setLoading] = React.useState(false);
+  const [page, setPage] = React.useState(1);
+
+  React.useEffect(() => {
+    setPage(1);
+  }, [month, group, search]);
 
   React.useEffect(() => {
     setLoading(true);
@@ -60,6 +66,9 @@ function ChildrenTeensAttendanceTable({ month, group, search = "" }: { month: st
   const members = query
     ? allMembers.filter((m: any) => (m.name ?? "").toLowerCase().includes(query))
     : allMembers;
+  const totalPages = Math.max(1, Math.ceil(members.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pageMembers = members.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
   if (loading) {
     return (
@@ -104,16 +113,16 @@ function ChildrenTeensAttendanceTable({ month, group, search = "" }: { month: st
             </TableRow>
           </TableHeader>
           <TableBody>
-            {members.length === 0 ? (
+            {pageMembers.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={3 + services.length} className="text-center py-8 text-gray-400">
+                <TableCell colSpan={4 + services.length} className="text-center py-8 text-gray-400">
                   No data found
                 </TableCell>
               </TableRow>
             ) : (
-              members.map((m: any, idx: number) => (
-                <TableRow key={idx} className="hover:bg-gray-50">
-                  <TableCell className="text-center text-xs text-gray-400 font-mono">{idx + 1}</TableCell>
+              pageMembers.map((m: any, idx: number) => (
+                <TableRow key={(safePage - 1) * PAGE_SIZE + idx} className="hover:bg-gray-50">
+                  <TableCell className="text-center text-xs text-gray-400 font-mono">{(safePage - 1) * PAGE_SIZE + idx + 1}</TableCell>
                   <TableCell className="font-medium text-sm">{m.name}</TableCell>
                   <TableCell className="text-xs text-gray-500 capitalize">{m.gender ?? "—"}</TableCell>
                   {services.map((svc: any) => {
@@ -135,6 +144,19 @@ function ChildrenTeensAttendanceTable({ month, group, search = "" }: { month: st
           </TableBody>
         </Table>
       </div>
+      {totalPages > 1 && (
+        <div className="flex items-center justify-between text-sm text-gray-500">
+          <span>Page {safePage} of {totalPages} &bull; {members.length} {group === "children" ? "children" : "teens"}</span>
+          <div className="flex gap-2">
+            <Button size="sm" variant="outline" disabled={safePage <= 1} onClick={() => setPage(p => Math.max(1, p - 1))}>
+              <ChevronLeft className="w-4 h-4" />
+            </Button>
+            <Button size="sm" variant="outline" disabled={safePage >= totalPages} onClick={() => setPage(p => Math.min(totalPages, p + 1))}>
+              <ChevronRight className="w-4 h-4" />
+            </Button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
