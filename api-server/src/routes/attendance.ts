@@ -1934,10 +1934,27 @@ router.get("/reports/first-timers-status", async (req, res) => {
 router.get("/reports/attendance-trend", async (req, res) => {
   const { view = "month", month, year, pcfId, seniorCellId, cellId, group } = req.query as any;
 
-  // Special group: teens or children
+  // Special group: teens or children (matches report table TOTAL = attendance + group FTs)
   if (group === "teens" || group === "children") {
     const tbl = group === "teens" ? serviceTeensAttendanceTable : serviceChildrenAttendanceTable;
-    const idCol = group === "teens" ? (serviceTeensAttendanceTable as any).teenId : (serviceChildrenAttendanceTable as any).childId;
+
+    async function countGroupTotal(serviceIds: number[]): Promise<number> {
+      if (!serviceIds.length) return 0;
+      const [attCnt, ftCnt] = await Promise.all([
+        db.select({ count: sql<number>`count(*)` }).from(tbl)
+          .where(inArray((tbl as any).serviceId, serviceIds)),
+        db.select({ count: sql<number>`count(*)` }).from(firstTimersTable)
+          .where(and(
+            inArray(firstTimersTable.serviceId, serviceIds),
+            eq(firstTimersTable.isReturning, false),
+            eq(firstTimersTable.isRegistrationError, false),
+            group === "children"
+              ? sql`${firstTimersTable.invitedByChildId} IS NOT NULL`
+              : and(isNull(firstTimersTable.invitedByChildId), sql`${firstTimersTable.invitedByTeenId} IS NOT NULL`)
+          )),
+      ]);
+      return Number(attCnt[0].count) + Number(ftCnt[0].count);
+    }
 
     if (view === "month") {
       const m = month || new Date().toISOString().slice(0, 7);
@@ -1947,14 +1964,10 @@ router.get("/reports/attendance-trend", async (req, res) => {
       const services = await db.select().from(servicesTable)
         .where(and(gte(servicesTable.date, startDate), lte(servicesTable.date, endDate)))
         .orderBy(servicesTable.date);
-      const dataPoints = await Promise.all(services.map(async (svc) => {
-        const cnt = await db.select({ count: sql<number>`count(*)` }).from(tbl)
-          .where(eq((tbl as any).serviceId, svc.id));
-        return {
-          label: svc.date ? new Date(svc.date + "T00:00:00").toLocaleDateString("en-GH", { weekday: "short", day: "numeric", month: "short" }) : svc.name,
-          serviceName: svc.name, date: svc.date, total: Number(cnt[0].count),
-        };
-      }));
+      const dataPoints = await Promise.all(services.map(async (svc) => ({
+        label: svc.date ? new Date(svc.date + "T00:00:00").toLocaleDateString("en-GH", { weekday: "short", day: "numeric", month: "short" }) : svc.name,
+        serviceName: svc.name, date: svc.date, total: await countGroupTotal([svc.id]),
+      })));
       return res.json({ view: "month", month: m, dataPoints });
     }
     const y = year || String(new Date().getFullYear());
@@ -1965,87 +1978,173 @@ router.get("/reports/attendance-trend", async (req, res) => {
       const endDate = `${y}-${String(mo).padStart(2, "0")}-31`;
       const svcs = await db.select({ id: servicesTable.id }).from(servicesTable)
         .where(and(gte(servicesTable.date, startDate), lte(servicesTable.date, endDate)));
-      let count = 0;
-      if (svcs.length) {
-        const cnt = await db.select({ count: sql<number>`count(*)` }).from(tbl)
-          .where(inArray((tbl as any).serviceId, svcs.map(s => s.id)));
-        count = Number(cnt[0].count);
-      }
+      const count = await countGroupTotal(svcs.map(s => s.id));
       const avg = svcs.length > 0 ? Math.round(count / svcs.length) : 0;
       return { label: MONTHS[mo - 1], month: `${y}-${String(mo).padStart(2, "0")}`, total: avg };
     }));
     return res.json({ view: "year", year: y, dataPoints });
   }
 
-  // Resolve member IDs for fellowship filter
-  let memberIds: number[] | null = null;
+  // Build hierarchy lookup maps matching /reports/fellowship-attendance exactly
+  const [allMembersForFt, allCellsForFt, allSCsForFt, allPcfsForFt] = await Promise.all([
+    db.select({ id: membersTable.id, cellId: membersTable.cellId, memberType: membersTable.memberType })
+      .from(membersTable).where(eq(membersTable.isArchived, false)),
+    db.select({ id: cellsTable.id, seniorCellId: cellsTable.seniorCellId })
+      .from(cellsTable).where(eq(cellsTable.isArchived, false)),
+    db.select({ id: seniorCellsTable.id, pcfId: seniorCellsTable.pcfId })
+      .from(seniorCellsTable).where(eq(seniorCellsTable.isArchived, false)),
+    db.select({ id: pcfsTable.id })
+      .from(pcfsTable).where(eq(pcfsTable.isArchived, false)),
+  ]);
 
-  if (cellId) {
-    const ms = await db.select({ id: membersTable.id }).from(membersTable)
-      .where(and(eq(membersTable.cellId, parseInt(cellId)), eq(membersTable.isArchived, false)));
-    memberIds = ms.map(m => m.id);
-  } else if (seniorCellId) {
-    const cells = await db.select({ id: cellsTable.id }).from(cellsTable)
-      .where(and(eq(cellsTable.seniorCellId, parseInt(seniorCellId)), eq(cellsTable.isArchived, false)));
-    const cids = cells.map(c => c.id);
-    if (cids.length) {
-      const ms = await db.select({ id: membersTable.id }).from(membersTable)
-        .where(and(inArray(membersTable.cellId, cids), eq(membersTable.isArchived, false)));
-      memberIds = ms.map(m => m.id);
-    } else {
-      memberIds = [];
+  const memberCellMap: Record<number, number | null> = {};
+  const noFellowshipMemberIds: number[] = [];
+  const visitorMemberIds: number[] = [];
+  for (const mm of allMembersForFt) {
+    memberCellMap[mm.id] = mm.cellId;
+    if ((mm.memberType as any) === "visitor") visitorMemberIds.push(mm.id);
+    else if (mm.memberType === "member" && mm.cellId === null) noFellowshipMemberIds.push(mm.id);
+  }
+  const activePcfIds = new Set(allPcfsForFt.map(p => p.id));
+  const scPcfMap: Record<number, number | null> = {};
+  const activeStandaloneScIds = new Set<number>();
+  const activeScIds = new Set<number>();
+  for (const sc of allSCsForFt) {
+    scPcfMap[sc.id] = sc.pcfId;
+    if (sc.pcfId === null) {
+      activeStandaloneScIds.add(sc.id);
+      activeScIds.add(sc.id);
+    } else if (activePcfIds.has(sc.pcfId)) {
+      activeScIds.add(sc.id);
     }
-  } else if (pcfId) {
-    const scs = await db.select({ id: seniorCellsTable.id }).from(seniorCellsTable)
-      .where(and(eq(seniorCellsTable.pcfId, parseInt(pcfId)), eq(seniorCellsTable.isArchived, false)));
-    const scids = scs.map(sc => sc.id);
-    if (scids.length) {
-      const cells = await db.select({ id: cellsTable.id }).from(cellsTable)
-        .where(and(inArray(cellsTable.seniorCellId, scids), eq(cellsTable.isArchived, false)));
-      const cids = cells.map(c => c.id);
-      if (cids.length) {
-        const ms = await db.select({ id: membersTable.id }).from(membersTable)
-          .where(and(inArray(membersTable.cellId, cids), eq(membersTable.isArchived, false)));
-        memberIds = ms.map(m => m.id);
-      } else {
-        memberIds = [];
-      }
-    } else {
-      memberIds = [];
+  }
+  const cellScMap: Record<number, number | null> = {};
+  const activeStandaloneCellIds = new Set<number>();
+  const activeHierarchyCellIds = new Set<number>();
+  for (const c of allCellsForFt) {
+    cellScMap[c.id] = c.seniorCellId;
+    if (c.seniorCellId === null) {
+      activeStandaloneCellIds.add(c.id);
+      activeHierarchyCellIds.add(c.id);
+    } else if (activeScIds.has(c.seniorCellId)) {
+      activeHierarchyCellIds.add(c.id);
     }
   }
 
-  async function countAttendance(serviceIds: number[]): Promise<number> {
-    if (!serviceIds.length) return 0;
-    if (memberIds !== null) {
-      if (!memberIds.length) return 0;
-      const cnt = await db.select({ count: sql<number>`count(*)` })
-        .from(attendanceRecordsTable)
-        .where(and(inArray(attendanceRecordsTable.serviceId, serviceIds), inArray(attendanceRecordsTable.memberId, memberIds)));
-      return Number(cnt[0].count);
-    }
-    const cnt = await db.select({ count: sql<number>`count(*)` })
-      .from(attendanceRecordsTable)
-      .where(inArray(attendanceRecordsTable.serviceId, serviceIds));
-    return Number(cnt[0].count);
-  }
+  // Resolve target fellowship filter (using cellId snapshot + FT attribution, same as report table)
+  const parsedCellId = cellId ? parseInt(cellId) : null;
+  const parsedScId = !parsedCellId && seniorCellId ? parseInt(seniorCellId) : null;
+  const parsedPcfId = !parsedCellId && !parsedScId && pcfId ? parseInt(pcfId) : null;
 
-  // Helper: when no fellowship filter, add FTs + returning FTs + teens + children to the member count
+  let targetCellIds: number[] | null = null;
+  if (parsedCellId !== null) {
+    targetCellIds = [parsedCellId];
+  } else if (parsedScId !== null) {
+    targetCellIds = allCellsForFt.filter(c => c.seniorCellId === parsedScId).map(c => c.id);
+  } else if (parsedPcfId !== null) {
+    const scIds = new Set(allSCsForFt.filter(sc => sc.pcfId === parsedPcfId).map(sc => sc.id));
+    targetCellIds = allCellsForFt.filter(c => c.seniorCellId !== null && scIds.has(c.seniorCellId)).map(c => c.id);
+  }
+  const targetCellIdSet = targetCellIds ? new Set(targetCellIds) : null;
+
   async function countFullAttendance(serviceIds: number[]): Promise<number> {
     if (!serviceIds.length) return 0;
-    const memberTotal = await countAttendance(serviceIds);
-    if (memberIds !== null) return memberTotal; // fellowship-filtered: members only
-    const [newFtCnt, retFtCnt, teensCnt, childrenCnt] = await Promise.all([
-      db.select({ count: sql<number>`count(*)` }).from(firstTimersTable)
-        .where(and(inArray(firstTimersTable.serviceId, serviceIds), eq(firstTimersTable.isReturning, false), eq(firstTimersTable.isRegistrationError, false))),
-      db.select({ count: sql<number>`count(*)` }).from(firstTimersTable)
-        .where(and(inArray(firstTimersTable.serviceId, serviceIds), eq(firstTimersTable.isReturning, true), eq(firstTimersTable.isRegistrationError, false))),
+
+    const fts = await db.select({
+      invitedById: firstTimersTable.invitedById,
+      invitedByChildId: firstTimersTable.invitedByChildId,
+      invitedByTeenId: firstTimersTable.invitedByTeenId,
+      isReturning: firstTimersTable.isReturning,
+    })
+      .from(firstTimersTable)
+      .where(and(
+        inArray(firstTimersTable.serviceId, serviceIds),
+        eq(firstTimersTable.isRegistrationError, false)
+      ));
+
+    if (targetCellIds !== null && targetCellIdSet !== null) {
+      let memberTotal = 0;
+      if (targetCellIds.length) {
+        const cnt = await db.select({ count: sql<number>`count(*)` })
+          .from(attendanceRecordsTable)
+          .where(and(
+            inArray(attendanceRecordsTable.serviceId, serviceIds),
+            inArray(attendanceRecordsTable.cellId, targetCellIds)
+          ));
+        memberTotal = Number(cnt[0].count);
+      }
+
+      let ftAndReturningTotal = 0;
+      for (const ft of fts) {
+        if (ft.invitedByChildId || ft.invitedByTeenId || !ft.invitedById) continue;
+        const inviterCellId = memberCellMap[ft.invitedById] ?? null;
+        if (!inviterCellId) continue;
+        const scId = cellScMap[inviterCellId] ?? null;
+        const pId = scId ? (scPcfMap[scId] ?? null) : null;
+
+        if (ft.isReturning) {
+          if (targetCellIdSet.has(inviterCellId)) ftAndReturningTotal++;
+        } else {
+          if (parsedPcfId !== null && pId === parsedPcfId) ftAndReturningTotal++;
+          else if (parsedScId !== null && scId === parsedScId) ftAndReturningTotal++;
+          else if (parsedCellId !== null && inviterCellId === parsedCellId && !scId) ftAndReturningTotal++;
+        }
+      }
+      return memberTotal + ftAndReturningTotal;
+    }
+
+    // All Fellowships: mirror Grand Total (grandMbrs + grandFt) from /reports/fellowship-attendance
+    const hierarchyIds = Array.from(activeHierarchyCellIds);
+    const [hierarchyCnt, noFelCnt, visitorCnt, teensCnt, childrenCnt] = await Promise.all([
+      hierarchyIds.length
+        ? db.select({ count: sql<number>`count(*)` }).from(attendanceRecordsTable)
+            .where(and(inArray(attendanceRecordsTable.serviceId, serviceIds), inArray(attendanceRecordsTable.cellId, hierarchyIds)))
+        : Promise.resolve([{ count: 0 }]),
+      noFellowshipMemberIds.length
+        ? db.select({ count: sql<number>`count(*)` }).from(attendanceRecordsTable)
+            .where(and(inArray(attendanceRecordsTable.serviceId, serviceIds), inArray(attendanceRecordsTable.memberId, noFellowshipMemberIds)))
+        : Promise.resolve([{ count: 0 }]),
+      visitorMemberIds.length
+        ? db.select({ count: sql<number>`count(*)` }).from(attendanceRecordsTable)
+            .where(and(inArray(attendanceRecordsTable.serviceId, serviceIds), inArray(attendanceRecordsTable.memberId, visitorMemberIds)))
+        : Promise.resolve([{ count: 0 }]),
       db.select({ count: sql<number>`count(*)` }).from(serviceTeensAttendanceTable)
         .where(inArray(serviceTeensAttendanceTable.serviceId, serviceIds)),
       db.select({ count: sql<number>`count(*)` }).from(serviceChildrenAttendanceTable)
         .where(inArray(serviceChildrenAttendanceTable.serviceId, serviceIds)),
     ]);
-    return memberTotal + Number(newFtCnt[0].count) + Number(retFtCnt[0].count) + Number(teensCnt[0].count) + Number(childrenCnt[0].count);
+
+    let ftAndReturningTotal = 0;
+    for (const ft of fts) {
+      let pId: number | null = null;
+      let scId: number | null = null;
+      let inviterCellId: number | null = null;
+      if (!ft.invitedByChildId && !ft.invitedByTeenId && ft.invitedById) {
+        inviterCellId = memberCellMap[ft.invitedById] ?? null;
+        if (inviterCellId) {
+          scId = cellScMap[inviterCellId] ?? null;
+          if (scId) pId = scPcfMap[scId] ?? null;
+        }
+      }
+
+      if (ft.isReturning) {
+        if (inviterCellId && activeHierarchyCellIds.has(inviterCellId)) ftAndReturningTotal++;
+        else if (!inviterCellId && !ft.invitedByChildId && !ft.invitedByTeenId) ftAndReturningTotal++;
+      } else {
+        if (ft.invitedByChildId || ft.invitedByTeenId) ftAndReturningTotal++;
+        else if (pId && activePcfIds.has(pId)) ftAndReturningTotal++;
+        else if (scId && activeStandaloneScIds.has(scId)) ftAndReturningTotal++;
+        else if (!scId && inviterCellId && activeStandaloneCellIds.has(inviterCellId)) ftAndReturningTotal++;
+        else if (!pId && !scId && !inviterCellId) ftAndReturningTotal++;
+      }
+    }
+
+    return Number(hierarchyCnt[0].count)
+      + Number(noFelCnt[0].count)
+      + Number(visitorCnt[0].count)
+      + Number(teensCnt[0].count)
+      + Number(childrenCnt[0].count)
+      + ftAndReturningTotal;
   }
 
   if (view === "month") {

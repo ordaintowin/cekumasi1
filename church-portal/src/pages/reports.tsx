@@ -539,7 +539,9 @@ function FellowshipAttendanceReport({
         }
       } else if (chartFilter.startsWith("cell-")) {
         const cell = allCells.find((row: any) => row.id === Number(chartFilter.slice(5)));
-        if (cell) total = svcMbrs(cell.serviceAttendance, service.id);
+        if (cell) {
+          total = svcMbrs(cell.serviceAttendance, service.id) + svcFt(cell.ftServiceAttendance, service.id);
+        }
       }
 
       return {
@@ -557,6 +559,7 @@ function FellowshipAttendanceReport({
   const dataPoints = chartView === "month"
     ? monthDataPoints
     : (trendData?.dataPoints ?? []) as any[];
+  const isChartLoading = chartView === "year" && trendLoading;
 
   // Helper: display value — "—" for 0
   function D(n: number, cls: string) {
@@ -966,11 +969,11 @@ function FellowshipAttendanceReport({
             </div>
           </div>
 
-          {trendLoading && <Skeleton className="h-44 w-full" />}
-          {!trendLoading && dataPoints.length === 0 && (
+          {isChartLoading && <Skeleton className="h-44 w-full" />}
+          {!isChartLoading && dataPoints.length === 0 && (
             <p className="text-center text-sm text-gray-400 py-8">No data for this period.</p>
           )}
-          {!trendLoading && dataPoints.length > 0 && (
+          {!isChartLoading && dataPoints.length > 0 && (
             <ResponsiveContainer width="100%" height={200}>
               <BarChart data={dataPoints} margin={{ top: 4, right: 8, left: -10, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
