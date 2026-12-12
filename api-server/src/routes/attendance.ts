@@ -795,8 +795,30 @@ router.get("/services/:id/attendance", async (req, res) => {
 
 // ─── FIRST TIMERS ─────────────────────────────────────────────────────────────
 
+function firstTimerNameMatches(rawSearch: string) {
+  const search = rawSearch.trim().replace(/\s+/g, " ");
+  const pattern = `%${search}%`;
+  const tokens = search.split(" ").filter(Boolean);
+  const tokenMatch = and(...tokens.map((token) => {
+    const p = `%${token}%`;
+    return or(
+      ilike(firstTimersTable.firstName, p),
+      ilike(firstTimersTable.lastName, p),
+    );
+  }));
+  return or(
+    ilike(firstTimersTable.firstName, pattern),
+    ilike(firstTimersTable.lastName, pattern),
+    ilike(sql`concat_ws(' ', ${firstTimersTable.firstName}, ${firstTimersTable.lastName})`, pattern),
+    ilike(sql`concat_ws(' ', ${firstTimersTable.lastName}, ${firstTimersTable.firstName})`, pattern),
+    tokenMatch,
+    ilike(firstTimersTable.contact, pattern),
+  );
+}
+
 router.get("/first-timers", async (req, res) => {
   const { search, serviceId, startDate, endDate, page = "1", limit = "25" } = req.query as any;
+  const searchText = typeof search === "string" ? search.trim().replace(/\s+/g, " ") : "";
   const pageNum = parseInt(page);
   const limitNum = Math.min(parseInt(limit), 100);
   const offset = (pageNum - 1) * limitNum;
@@ -805,7 +827,7 @@ router.get("/first-timers", async (req, res) => {
   // not distinct people. Showing them would cause duplicate names everywhere.
   let conditions: any[] = [eq(firstTimersTable.isArchived, false), eq(firstTimersTable.isReturning, false)];
   if (serviceId) conditions.push(eq(firstTimersTable.serviceId, parseInt(serviceId)));
-  if (search) conditions.push(or(ilike(firstTimersTable.firstName, `%${search}%`), ilike(firstTimersTable.lastName, `%${search}%`)));
+  if (searchText) conditions.push(firstTimerNameMatches(searchText));
   if (startDate || endDate) {
     const svcConditions: any[] = [];
     if (startDate) svcConditions.push(gte(servicesTable.date, startDate));
@@ -856,8 +878,9 @@ router.get("/first-timers", async (req, res) => {
 
 router.get("/first-timers/voided", async (req, res) => {
   const { search } = req.query as any;
+  const searchText = typeof search === "string" ? search.trim().replace(/\s+/g, " ") : "";
   let conditions: any[] = [eq(firstTimersTable.isRegistrationError, true)];
-  if (search) conditions.push(or(ilike(firstTimersTable.firstName, `%${search}%`), ilike(firstTimersTable.lastName, `%${search}%`)));
+  if (searchText) conditions.push(firstTimerNameMatches(searchText));
 
   const fts = await db.select().from(firstTimersTable)
     .where(and(...conditions))
@@ -1704,11 +1727,9 @@ router.get("/reports/first-timers-status", async (req, res) => {
     eq(firstTimersTable.isRegistrationError, false),
     notWrongEntryArchive,
   ];
-  if (search) {
-    conditions.push(or(
-      ilike(firstTimersTable.firstName, `%${search}%`),
-      ilike(firstTimersTable.lastName, `%${search}%`),
-    ));
+  const searchText = typeof search === "string" ? search.trim().replace(/\s+/g, " ") : "";
+  if (searchText) {
+    conditions.push(firstTimerNameMatches(searchText));
   }
 
   // If date range provided, filter by service date
@@ -1922,11 +1943,8 @@ router.get("/reports/first-timers-status", async (req, res) => {
     const svcIds = await db.select({ id: servicesTable.id }).from(servicesTable).where(and(...serviceConditions2));
     if (svcIds.length) statsConditions.push(inArray(firstTimersTable.serviceId, svcIds.map(s => s.id)));
   }
-  if (search) {
-    statsConditions.push(or(
-      ilike(firstTimersTable.firstName, `%${search}%`),
-      ilike(firstTimersTable.lastName, `%${search}%`),
-    ));
+  if (searchText) {
+    statsConditions.push(firstTimerNameMatches(searchText));
   }
 
   const allFtsForStats = await db.select().from(firstTimersTable).where(and(...statsConditions));
