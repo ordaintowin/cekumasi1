@@ -43,13 +43,15 @@ async function apicall(path: string, method: string, body?: any) {
   return res.json();
 }
 
-async function exportFirstTimersToExcel(search: string, toast: any) {
+async function exportFirstTimersToExcel(search: string, dateFrom: string, dateTo: string, toast: any) {
   try {
     const token = localStorage.getItem("token");
     const pageSize = 100;
     const fetchPage = async (page: number) => {
       const params = new URLSearchParams({ page: String(page), limit: String(pageSize) });
       if (search) params.set("search", search);
+      if (dateFrom) params.set("startDate", dateFrom);
+      if (dateTo) params.set("endDate", dateTo);
       const res = await fetch(`/api/first-timers?${params}`, {
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -116,8 +118,15 @@ export default function FirstTimers() {
   const [convertDuplicateWarning, setConvertDuplicateWarning] = useState<{ message: string; pendingCellId: string } | null>(null);
 
 
-  const qKey = getListFirstTimersQueryKey({ search, page, limit: 25 });
-  const { data, isLoading } = useListFirstTimers({ search, page, limit: 25 }, { query: { queryKey: qKey } });
+  const listParams = {
+    search,
+    startDate: dateFrom || undefined,
+    endDate: dateTo || undefined,
+    page,
+    limit: 25,
+  };
+  const qKey = getListFirstTimersQueryKey(listParams);
+  const { data, isLoading } = useListFirstTimers(listParams, { query: { queryKey: qKey } });
   const { data: cellsData } = useListCells({}, { query: { queryKey: getListCellsQueryKey({}) } });
 
   const deleteFT = useDeleteFirstTimer({
@@ -235,23 +244,7 @@ export default function FirstTimers() {
 
   const total = data?.total ?? 0;
   const totalPages = Math.ceil(total / 25);
-
-  const filteredData = (data?.data ?? []).filter((ft: any) => {
-    if (!ft.serviceDate) return true;
-    const d = new Date(ft.serviceDate);
-    d.setHours(0, 0, 0, 0);
-    if (dateFrom) {
-      const from = new Date(dateFrom);
-      from.setHours(0, 0, 0, 0);
-      if (d < from) return false;
-    }
-    if (dateTo) {
-      const to = new Date(dateTo);
-      to.setHours(23, 59, 59, 999);
-      if (d > to) return false;
-    }
-    return true;
-  });
+  const filteredData = data?.data ?? [];
 
   return (
     <div className="space-y-6">
@@ -262,7 +255,7 @@ export default function FirstTimers() {
         </div>
         <div className="flex gap-2">
           <Button variant="outline" size="sm" className="border-green-300 text-green-700 hover:bg-green-50"
-            onClick={() => exportFirstTimersToExcel(search, toast)}>
+            onClick={() => exportFirstTimersToExcel(search, dateFrom, dateTo, toast)}>
             <Download className="w-4 h-4 mr-1.5" /> Export Excel
           </Button>
         </div>

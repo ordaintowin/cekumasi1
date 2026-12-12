@@ -385,7 +385,7 @@ export function getListFirstTimersQueryKey(params?: any) {
   return ["/api/first-timers", params ?? {}];
 }
 export function useListFirstTimers(
-  params: { search?: string; serviceId?: number; page?: number; limit?: number } = {},
+  params: { search?: string; serviceId?: number; startDate?: string; endDate?: string; page?: number; limit?: number } = {},
   options?: { query?: { enabled?: boolean; queryKey?: any[] } }
 ) {
   return useQuery({

@@ -796,7 +796,7 @@ router.get("/services/:id/attendance", async (req, res) => {
 // ─── FIRST TIMERS ─────────────────────────────────────────────────────────────
 
 router.get("/first-timers", async (req, res) => {
-  const { search, serviceId, page = "1", limit = "25" } = req.query as any;
+  const { search, serviceId, startDate, endDate, page = "1", limit = "25" } = req.query as any;
   const pageNum = parseInt(page);
   const limitNum = Math.min(parseInt(limit), 100);
   const offset = (pageNum - 1) * limitNum;
@@ -806,6 +806,17 @@ router.get("/first-timers", async (req, res) => {
   let conditions: any[] = [eq(firstTimersTable.isArchived, false), eq(firstTimersTable.isReturning, false)];
   if (serviceId) conditions.push(eq(firstTimersTable.serviceId, parseInt(serviceId)));
   if (search) conditions.push(or(ilike(firstTimersTable.firstName, `%${search}%`), ilike(firstTimersTable.lastName, `%${search}%`)));
+  if (startDate || endDate) {
+    const svcConditions: any[] = [];
+    if (startDate) svcConditions.push(gte(servicesTable.date, startDate));
+    if (endDate) svcConditions.push(lte(servicesTable.date, endDate));
+    const matchingServices = await db.select({ id: servicesTable.id }).from(servicesTable).where(and(...svcConditions));
+    const matchingIds = matchingServices.map(s => s.id);
+    if (matchingIds.length === 0) {
+      return res.json({ data: [], total: 0, page: pageNum, limit: limitNum });
+    }
+    conditions.push(inArray(firstTimersTable.serviceId, matchingIds));
+  }
 
   const fts = await db.select().from(firstTimersTable).where(and(...conditions)).orderBy(firstTimersTable.createdAt, firstTimersTable.id).limit(limitNum).offset(offset);
   const total = await db.select({ count: sql<number>`count(*)` }).from(firstTimersTable).where(and(...conditions));
